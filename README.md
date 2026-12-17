@@ -1,6 +1,8 @@
 # Example Litestar Service
 
-A reference Python web service built on [Litestar](https://github.com/litestar-org/litestar) — a working template for production REST + async services with clean architecture, observability, JWT auth and RBAC.
+[![CI](https://github.com/andy-takker/example-litestar-service/actions/workflows/feature.yaml/badge.svg?branch=master)](https://github.com/andy-takker/example-litestar-service/actions/workflows/feature.yaml?query=branch%3Amaster)
+
+A reference backend service built on [Litestar](https://github.com/litestar-org/litestar): REST + async messaging with a layered architecture, observability, JWT auth and RBAC.
 
 The service implements a small "library" domain (books, users, OpenLibrary integration, async book upload via NATS) and is meant to be cloned and adapted under your project, not used as-is.
 
@@ -19,6 +21,18 @@ The service implements a small "library" domain (books, users, OpenLibrary integ
 - **Hybrid serialization**: Pydantic at the REST boundary, msgspec inside adapters (no hard coupling to Pydantic)
 - **Testing diamond**: unit tests for domain services with `FakeStorage`, integration tests for DB / REST / NATS against real Postgres + Redis + NATS in docker-compose, ~94% coverage
 - **Tooling**: ruff, mypy, import-linter, pytest + coverage, pre-commit, uv
+
+## Event flow: async book upload
+
+One integration test exercises the whole asynchronous path against real infrastructure:
+
+1. [tests/presentors/faststream/test_upload_books.py](tests/presentors/faststream/test_upload_books.py) publishes `{"queries": [...]}` to the `books.upload_open_library` subject in NATS JetStream.
+2. The FastStream subscriber [library/presentors/faststream/handlers/books.py](library/presentors/faststream/handlers/books.py) receives the message.
+3. It calls the use case [library/domains/use_cases/commands/book/upload_books.py](library/domains/use_cases/commands/book/upload_books.py).
+4. The use case searches Open Library over HTTP; in tests the API is replaced by a local test server ([tests/plugins/instances/open_library.py](tests/plugins/instances/open_library.py)).
+5. Found books are saved to PostgreSQL, and the test asserts the row is there.
+
+Stream setup for this test lives in [tests/plugins/instances/faststream.py](tests/plugins/instances/faststream.py).
 
 ## Quick start
 
@@ -61,6 +75,10 @@ make local-down
 ```
 
 ### Run tests
+
+> **Warning:** Run integration tests only against a disposable local NATS instance. Never point them at a shared broker.
+>
+> The test fixtures recreate the `base_stream` JetStream stream, truncate the database tables and run `FLUSHALL` on Redis, so use dedicated local containers (`make local`) for all three.
 
 DB containers must be up (`make local` running in another terminal):
 
